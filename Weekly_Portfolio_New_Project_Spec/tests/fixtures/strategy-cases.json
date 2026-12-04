@@ -1,0 +1,159 @@
+{
+  "purpose": "Synthetic strategy-engine acceptance cases. Not market prices or live trading instructions.",
+  "cases": [
+    {
+      "id": "cash_50_to_45",
+      "input": {
+        "totalAssets": "20000000",
+        "cash": "10000000",
+        "availableCash": "10000000",
+        "eligibleDeficitsTotal": "4000000"
+      },
+      "expected": {
+        "budgetIncludingFees": "1000000"
+      }
+    },
+    {
+      "id": "near_target",
+      "input": {
+        "totalAssets": "20000000",
+        "cash": "6500000",
+        "availableCash": "6500000",
+        "eligibleDeficitsTotal": "4000000"
+      },
+      "expected": {
+        "budgetIncludingFees": "500000"
+      }
+    },
+    {
+      "id": "below_target",
+      "input": {
+        "totalAssets": "20000000",
+        "cash": "5900000",
+        "availableCash": "5900000",
+        "eligibleDeficitsTotal": "4000000"
+      },
+      "expected": {
+        "budgetIncludingFees": "0"
+      }
+    },
+    {
+      "id": "sequential_adds",
+      "input": {
+        "shares": "100",
+        "steps": [
+          "0.10",
+          "0.25"
+        ],
+        "fractionalAllowed": true
+      },
+      "expected": {
+        "shares": "137.5"
+      }
+    },
+    {
+      "id": "sequential_profits",
+      "input": {
+        "shares": "100",
+        "steps": [
+          "0.10",
+          "0.20",
+          "0.30",
+          "0.40"
+        ],
+        "fractionalAllowed": true
+      },
+      "expected": {
+        "shares": "30.24"
+      }
+    },
+    {
+      "id": "profit_unconfirmed_floor",
+      "input": {
+        "anchor": "100",
+        "completedWeeklyCloses": [
+          "200",
+          "195"
+        ],
+        "initialState": "IDLE"
+      },
+      "expected": {
+        "signals": [
+          "NONE",
+          "SELL_ALL"
+        ]
+      }
+    },
+    {
+      "id": "profit_confirmed_floor",
+      "input": {
+        "anchor": "100",
+        "completedWeeklyCloses": [
+          "205",
+          "200"
+        ],
+        "initialState": "IDLE"
+      },
+      "expected": {
+        "signals": [
+          "NONE",
+          "SELL_ALL"
+        ]
+      }
+    },
+    {
+      "id": "higher_stage",
+      "input": {
+        "anchor": "100",
+        "completedWeeklyCloses": [
+          "260",
+          "250"
+        ],
+        "initialState": "IDLE"
+      },
+      "expected": {
+        "signals": [
+          "NONE",
+          "SELL_ALL"
+        ]
+      }
+    },
+    {
+      "id": "sub_quantities",
+      "input": {
+        "actualHalfStopSoldQty": "50"
+      },
+      "expected": {
+        "stepQuantities": [
+          "15",
+          "15",
+          "20"
+        ]
+      }
+    },
+    {
+      "id": "topup_wait",
+      "input": {
+        "hasShares": true,
+        "daysSinceLastProfit": 27,
+        "trendPass": true
+      },
+      "expected": {
+        "topupEligible": false
+      }
+    },
+    {
+      "id": "topup_wait_complete",
+      "input": {
+        "hasShares": true,
+        "daysSinceLastProfit": 28,
+        "trendPass": true,
+        "positiveDeficit": true,
+        "sellSignalThisSession": false
+      },
+      "expected": {
+        "topupEligible": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "scheduleVersion": "investtime0",
+  "strategySetVersion": "weekly-v2.0",
+  "timezone": "Asia/Seoul",
+  "executionStart": "23:30",
+  "executionDurationMinutes": 30,
+  "executionWeekday": "MONDAY",
+  "initialEquityRatio": "0.50",
+  "targetCashRatio": "0.30",
+  "weeklyDiscretionaryCap": "0.05",
+  "topupCooldownCalendarDays": 28,
+  "weights": {
+    "VOO": "0.39",
+    "QQQ": "0.17",
+    "MOAT": "0.15",
+    "SMH": "0.09",
+    "AIQ": "0.05",
+    "PKB": "0.075",
+    "XLV": "0.075"
+  },
+  "strategies": {
+    "VOO": "nostoploss2",
+    "QQQ": "nostoploss2",
+    "MOAT": "nostoploss2",
+    "SMH": "stoploss2",
+    "AIQ": "stoploss2",
+    "PKB": "stoploss2",
+    "XLV": "nostoploss2"
+  }
+}
