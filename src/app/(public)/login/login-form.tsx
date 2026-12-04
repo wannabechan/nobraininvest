@@ -179,7 +179,7 @@ export function LoginForm() {
 
       {setupOpen ? (
         <Modal title="최초 로그인입니다. 비밀번호를 설정하세요." onClose={() => setSetupOpen(false)}>
-          <SecretField label="관리자 확인 토큰" value={adminToken} onChange={setAdminToken} autoComplete="off" />
+          <SecretField label="관리자 비밀번호" value={adminToken} onChange={setAdminToken} autoComplete="off" />
           <SecretField label="새 비밀번호" value={nextPassword} onChange={setNextPassword} autoComplete="new-password" />
           <SecretField label="새 비밀번호 확인" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" />
           <button type="button" disabled={busy} onClick={onSetup} className="mt-4 w-full rounded-xl bg-teal px-4 py-3 font-medium text-white">비밀번호 설정</button>
@@ -192,9 +192,9 @@ export function LoginForm() {
           <select id="proof-type" value={proofType} onChange={(event) => setProofType(event.target.value as Proof)} className="mt-2 w-full rounded-xl border border-line px-3 py-3">
             <option value="CURRENT_PASSWORD">기존 비밀번호</option>
             <option value="RECOVERY_CODE">복구코드</option>
-            <option value="ADMIN_TOKEN">관리자 토큰</option>
+            <option value="ADMIN_TOKEN">관리자 비밀번호</option>
           </select>
-          <SecretField label={proofType === "RECOVERY_CODE" ? "복구코드" : proofType === "ADMIN_TOKEN" ? "관리자 토큰" : "기존 비밀번호"} value={proof} onChange={setProof} autoComplete={proofType === "CURRENT_PASSWORD" ? "current-password" : "off"} />
+          <SecretField label={proofType === "RECOVERY_CODE" ? "복구코드" : proofType === "ADMIN_TOKEN" ? "관리자 비밀번호" : "기존 비밀번호"} value={proof} onChange={setProof} autoComplete={proofType === "CURRENT_PASSWORD" ? "current-password" : "off"} />
           <SecretField label="새 비밀번호" value={nextPassword} onChange={setNextPassword} autoComplete="new-password" />
           <SecretField label="새 비밀번호 확인" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" />
           <button type="button" disabled={busy} onClick={onReset} className="mt-4 w-full rounded-xl bg-teal px-4 py-3 font-medium text-white">비밀번호 변경</button>

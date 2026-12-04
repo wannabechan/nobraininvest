@@ -17,12 +17,12 @@
 
 ## 사용자가 Vercel에 넣을 값
 
-코드와 Git에는 실제 비밀값을 넣지 않습니다. Production과 Preview는 DB, `admin_email`, `ADMIN_PWTOKEN`을 분리합니다.
+코드와 Git에는 실제 비밀값을 넣지 않습니다. Production과 Preview는 DB, `ADMIN_EMAIL`, `ADMIN_PWTOKEN`을 분리합니다.
 
 | 변수 | 설명 |
 | --- | --- |
-| `admin_email` | 허용 이메일. 쉼표, 세미콜론, 줄바꿈으로 여러 주소 |
-| `ADMIN_PWTOKEN` | 32바이트 이상 난수. 최초 설정과 관리자 재설정에 반복 사용. 일회용 아님 |
+| `ADMIN_EMAIL` | 허용 이메일. 쉼표로 여러 주소 |
+| `ADMIN_PWTOKEN` | 8자 이상이면 됩니다. 최초 설정과 관리자 재설정에 반복 사용. 일회용 아님 |
 | `DATABASE_URL` | PostgreSQL 연결 문자열. Neon pooler URL 권장 |
 | `APP_URL` | 배포 주소 |
 | `CRON_SECRET` | 일일 작업 인증값 |
@@ -32,11 +32,7 @@
 | `FX_DATA_PROVIDER`, `FX_DATA_API_KEY` | 없으면 원화 환산 수익률을 계산하지 않음 |
 | `TRADING_CALENDAR_PROVIDER` | 없으면 미국 휴장 이월을 확정하지 않음 |
 
-`ADMIN_PWTOKEN` 예시 명령:
-
-```bash
-openssl rand -hex 32
-```
+`ADMIN_PWTOKEN`은 앞뒤 공백 없이 8자 이상이면 됩니다. 예시 파일의 자리표시 문자열은 실제 값으로 쓰지 않습니다.
 
 ## 배포 절차
 
@@ -58,7 +54,7 @@ npm run db:migrate
 
 1. 허용 이메일을 입력하고 **비밀번호**를 누릅니다.
 2. 목록에 없으면 **접근 불가입니다.**
-3. 처음이면 **최초 로그인입니다. 비밀번호를 설정하세요.** 모달에서 `ADMIN_PWTOKEN`, 15자 이상 비밀번호, 확인을 입력합니다.
+3. 처음이면 **최초 로그인입니다. 비밀번호를 설정하세요.** 모달에서 관리자 비밀번호, 15자 이상 비밀번호, 확인을 입력합니다.
 4. 복구코드 8개를 저장합니다. 자동으로 로그인되지 않습니다.
 5. 이메일과 개인 비밀번호로 로그인합니다.
 
@@ -75,7 +71,7 @@ npm run db:migrate
 
 ## 운영 체크리스트
 
-- [ ] `admin_email`과 `ADMIN_PWTOKEN`이 Production에만 있고 Git에 없다
+- [ ] `ADMIN_EMAIL`과 `ADMIN_PWTOKEN`이 Production에만 있고 Git에 없다
 - [ ] 운영 DB migration이 적용되었다
 - [ ] 허용되지 않은 이메일은 “접근 불가입니다.”만 본다
 - [ ] 최초 설정 후 복구코드를 비밀번호 관리자에 저장했다

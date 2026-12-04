@@ -137,9 +137,9 @@ function assertPasswords(password: string, confirm: string, email: string): void
 
 async function rejectAdminToken(result: ReturnType<typeof checkAdminToken>): Promise<never> {
   if (result === "not_configured") {
-    throw new AppError("ADMIN_TOKEN_NOT_CONFIGURED", "관리자 토큰 설정이 필요합니다.", 503);
+    throw new AppError("ADMIN_TOKEN_NOT_CONFIGURED", "관리자 비밀번호 설정이 필요합니다.", 503);
   }
-  throw new AppError("ADMIN_TOKEN_INVALID", "관리자 토큰을 확인해 주세요.", 400);
+  throw new AppError("ADMIN_TOKEN_INVALID", "관리자 비밀번호를 확인해 주세요.", 400);
 }
 
 export async function setupPassword(input: {

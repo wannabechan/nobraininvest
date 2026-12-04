@@ -24,7 +24,7 @@ jobs:
           --health-retries 5
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/nobraininvest
-      admin_email: ci-owner@example.com
+      ADMIN_EMAIL: ci-owner@example.com
       ADMIN_PWTOKEN: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       CRON_SECRET: ci-cron-secret-not-for-production
       APP_URL: http://127.0.0.1:3000

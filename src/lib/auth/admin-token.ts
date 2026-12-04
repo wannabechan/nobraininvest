@@ -1,12 +1,15 @@
+import { codePointLength } from "@/lib/auth/password-policy";
 import { isPlaceholder, timingSafeStringEqual } from "@/lib/security";
 
 export type AdminTokenStatus = "configured" | "missing";
+
+const MINIMUM_ADMIN_TOKEN_CHARACTERS = 8;
 
 export function adminTokenStatus(): AdminTokenStatus {
   const value = process.env.ADMIN_PWTOKEN;
   if (value == null || isPlaceholder(value)) return "missing";
   if (value !== value.trim()) return "missing";
-  if (Buffer.byteLength(value, "utf8") < 32) return "missing";
+  if (codePointLength(value) < MINIMUM_ADMIN_TOKEN_CHARACTERS) return "missing";
   return "configured";
 }
 

@@ -4,7 +4,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type Allowlist = { ok: true; emails: Set<string> } | { ok: false; reason: "empty" | "invalid" };
 
-export function parseAllowlist(raw = process.env.admin_email): Allowlist {
+export function parseAllowlist(raw = process.env.ADMIN_EMAIL): Allowlist {
   if (raw == null || raw.trim() === "" || isPlaceholder(raw)) {
     return { ok: false, reason: "empty" };
   }

@@ -21,7 +21,7 @@ export default async function SystemPage() {
     <div className="space-y-5">
       <h1 className="text-2xl font-semibold text-navy">시스템</h1>
       <ul className="space-y-2 rounded-3xl border border-line bg-card p-5 text-sm leading-6">
-        <li>관리자 토큰: {adminTokenStatus() === "configured" ? "설정됨" : "관리자 토큰 설정 필요"}</li>
+        <li>관리자 비밀번호: {adminTokenStatus() === "configured" ? "설정됨" : "관리자 비밀번호 설정 필요"}</li>
         <li>{market.message}</li>
         <li>{fx.message}</li>
         <li>{calendar.message}</li>

@@ -11,7 +11,7 @@ import { dec } from "@/lib/money";
 import { csvCell, applySplitRatio, simpleTotalReturn, amountProfit } from "@/lib/ledger/accounting";
 import { checkPasswordPolicy, codePointLength } from "@/lib/auth/password-policy";
 import { parseAllowlist } from "@/lib/auth/allowlist";
-import { checkAdminToken } from "@/lib/auth/admin-token";
+import { adminTokenStatus, checkAdminToken } from "@/lib/auth/admin-token";
 
 describe("strategy fixtures", () => {
   it("matches the synthetic budget, quantity, profit, sub, and topup cases", () => {
@@ -163,8 +163,18 @@ describe("auth policy", () => {
   it("rejects a broken allowlist and accepts an exact email", () => {
     expect(parseAllowlist("").ok).toBe(false);
     expect(parseAllowlist("owner@example.com, bad").ok).toBe(false);
-    const list = parseAllowlist("Owner@Example.com; partner@example.com");
+    const list = parseAllowlist("Owner@Example.com, partner@example.com");
     expect(list.ok && list.emails.has("owner@example.com")).toBe(true);
+    expect(list.ok && list.emails.has("partner@example.com")).toBe(true);
+  });
+
+  it("reads comma-separated addresses from ADMIN_EMAIL", () => {
+    const previous = process.env.ADMIN_EMAIL;
+    process.env.ADMIN_EMAIL = "Owner@Example.com, partner@example.com";
+    const list = parseAllowlist();
+    expect(list.ok && list.emails.size).toBe(2);
+    if (previous == null) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = previous;
   });
 
   it("fails closed when the admin token is missing", () => {
@@ -172,5 +182,18 @@ describe("auth policy", () => {
     delete process.env.ADMIN_PWTOKEN;
     expect(checkAdminToken("anything")).toBe("not_configured");
     process.env.ADMIN_PWTOKEN = previous;
+  });
+
+  it("accepts a password-length admin token and rejects a shorter one", () => {
+    const previous = process.env.ADMIN_PWTOKEN;
+    process.env.ADMIN_PWTOKEN = "simplepw";
+    expect(checkAdminToken("simplepw")).toBe("match");
+    expect(checkAdminToken("simplepW")).toBe("mismatch");
+    process.env.ADMIN_PWTOKEN = "short";
+    expect(checkAdminToken("short")).toBe("not_configured");
+    process.env.ADMIN_PWTOKEN = " simplepw";
+    expect(adminTokenStatus()).toBe("missing");
+    if (previous == null) delete process.env.ADMIN_PWTOKEN;
+    else process.env.ADMIN_PWTOKEN = previous;
   });
 });
