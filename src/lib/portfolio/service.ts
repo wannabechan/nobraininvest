@@ -9,6 +9,7 @@ import {
   executionSessions,
   fills,
   instruments,
+  lotEvents,
   lots,
   marketQuotes,
   plannedOrderAllocations,
@@ -17,6 +18,9 @@ import {
   portfolios,
   reconciliations,
   strategyVersions,
+  weeklySignals,
+  valuationSnapshots,
+  dailyReports,
 } from "@/lib/db/schema";
 import { AppError } from "@/lib/errors";
 import { amountProfit, simpleTotalReturn, toCsv } from "@/lib/ledger/accounting";
@@ -27,61 +31,37 @@ import { randomToken } from "@/lib/security";
 import { configHash, strategyConfig, SYMBOLS } from "@/lib/strategy/config";
 import { planInitialBuys, planWeek, strategyFor } from "@/lib/strategy/planner";
 import { formatKst } from "@/lib/strategy/schedule";
-import { emptyLotState, type LotState } from "@/lib/strategy/types";
+import { emptyLotState } from "@/lib/strategy/types";
 
 const symbolSchema = z.enum(SYMBOLS);
 
 const initializeSchema = z.object({
   name: z.string().trim().min(1).max(80),
   mode: z.enum(["paper", "live"]),
+  startedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startMode: z.enum(["NEW_CAPITAL", "EXISTING_HOLDINGS"]),
   cashUsd: z.string().regex(/^\d+(\.\d{1,8})?$/),
   cashKrw: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
-  fractionalShares: z.boolean(),
-  quantityStep: z.string().regex(/^\d+(\.\d{1,8})?$/),
-  feeBps: z.string().regex(/^\d+(\.\d{1,4})?$/),
-  unsettledProceedsSpendable: z.boolean(),
+  fractionalShares: z.boolean().default(false),
+  quantityStep: z.string().regex(/^\d+(\.\d{1,8})?$/).default("1"),
+  feeBps: z.string().regex(/^\d+(\.\d{1,4})?$/).default("0"),
+  unsettledProceedsSpendable: z.boolean().default(false),
   positions: z
     .array(
       z.object({
         symbol: symbolSchema,
         qty: z.string().regex(/^\d+(\.\d{1,8})?$/),
         averageCostUsd: z.string().regex(/^\d+(\.\d{1,8})?$/),
-        strategy: z.discriminatedUnion("kind", [
-          z.object({ kind: z.literal("NEEDS_SETUP") }),
-          z.object({
-            kind: z.literal("KNOWN"),
-            anchor: z.string().regex(/^\d+(\.\d{1,8})?$/),
-            origin: z.enum(["initial", "reentry", "topup"]),
-            mainAdd15Done: z.boolean(),
-            mainAdd25Done: z.boolean(),
-            partial25Done: z.boolean(),
-            partial35Done: z.boolean(),
-            partial45Done: z.boolean(),
-            partial60Done: z.boolean(),
-            profitExit: z.enum([
-              "IDLE",
-              "ARMED_1",
-              "ARMED_2",
-              "ARMED_3",
-              "ARMED_4",
-              "CONFIRMED_1",
-              "CONFIRMED_2",
-              "CONFIRMED_3",
-              "CONFIRMED_4",
-              "EXIT_SIGNALLED",
-              "CLOSED",
-            ]),
-            halfStopCompleted: z.boolean(),
-            halfStopSoldQty: z.string().nullable(),
-            subStepsDone: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
-            subFirstPrice: z.string().nullable(),
-            subCancelled: z.boolean(),
-          }),
-        ]),
+        strategy: z.object({ kind: z.literal("NEEDS_SETUP") }),
       }),
     )
     .optional(),
+});
+
+const updateSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  mode: z.enum(["paper", "live"]),
+  startedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 export type InitializeInput = z.infer<typeof initializeSchema>;
@@ -98,14 +78,19 @@ async function ensureReference(tx: Pick<ReturnType<typeof getDb>, "insert">): Pr
 }
 
 export async function portfolioFor(userId: string) {
+  const rows = await listPortfolios(userId);
+  return rows[0] ?? null;
+}
+
+export async function listPortfolios(userId: string) {
   const db = getDb();
   const rows = await db
     .select({ portfolio: portfolios })
     .from(portfolioMembers)
     .innerJoin(portfolios, eq(portfolios.id, portfolioMembers.portfolioId))
     .where(eq(portfolioMembers.userId, userId))
-    .limit(1);
-  return rows[0]?.portfolio ?? null;
+    .orderBy(desc(portfolios.createdAt));
+  return rows.map((row) => row.portfolio);
 }
 
 async function requireMember(userId: string, portfolioId: string) {
@@ -120,57 +105,45 @@ async function requireMember(userId: string, portfolioId: string) {
   return portfolio;
 }
 
-function doneStep(done: boolean): LotState["mainAdd15"] {
-  return done ? { status: "done", targetQty: null, filledQty: "0" } : { status: "idle", targetQty: null, filledQty: "0" };
-}
-
 export async function initializePortfolio(userId: string, raw: unknown) {
   const parsed = initializeSchema.safeParse(raw);
-  if (!parsed.success) throw new AppError("CONFIG_ERROR", "계좌 입력을 확인해 주세요.", 400);
+  if (!parsed.success) throw new AppError("CONFIG_ERROR", "포트폴리오 입력을 확인해 주세요.", 400);
   const input = parsed.data;
   if (dec(input.quantityStep).lte(0)) throw new AppError("CONFIG_ERROR", "수량 단위는 0보다 커야 합니다.", 400);
+  const startedAt = new Date(`${input.startedOn}T00:00:00+09:00`);
   const db = getDb();
   return db.transaction(async (tx) => {
     await ensureReference(tx);
-    const existing = await tx
-      .select({ id: portfolios.id })
-      .from(portfolioMembers)
-      .innerJoin(portfolios, eq(portfolios.id, portfolioMembers.portfolioId))
-      .where(eq(portfolioMembers.userId, userId));
-    if (existing[0]) throw new AppError("CONFIG_ERROR", "이미 포트폴리오가 있습니다.", 409);
-    const shared = await tx.select({ id: portfolios.id }).from(portfolios).limit(1);
-    if (shared[0]) {
-      await tx.insert(portfolioMembers).values({ portfolioId: shared[0].id, userId, role: "admin" });
-      return { portfolioId: shared[0].id, joinedExisting: true };
-    }
-    const needsSetup = input.startMode === "EXISTING_HOLDINGS" && (input.positions ?? []).some((position) => position.strategy.kind === "NEEDS_SETUP");
+    const needsSetup = input.startMode === "EXISTING_HOLDINGS";
     const created = await tx
       .insert(portfolios)
       .values({
         name: input.name,
         mode: input.mode,
         baseCurrency: "USD",
-        initializedAt: new Date(),
+        startedOn: input.startedOn,
+        startingCashUsd: input.cashUsd,
+        initializedAt: startedAt,
         fractionalShares: input.fractionalShares,
         quantityStep: input.quantityStep,
         feeBps: input.feeBps,
         unsettledProceedsSpendable: input.unsettledProceedsSpendable,
-        strategyStateReady: input.startMode === "NEW_CAPITAL" ? true : !needsSetup,
+        strategyStateReady: input.startMode === "NEW_CAPITAL",
         initialDeploymentPending: input.startMode === "NEW_CAPITAL",
       })
       .returning();
     const portfolio = created[0];
-    if (!portfolio) throw new AppError("CONFIG_ERROR", "계좌를 만들지 못했습니다.", 500);
+    if (!portfolio) throw new AppError("CONFIG_ERROR", "포트폴리오를 만들지 못했습니다.", 500);
     await tx.insert(portfolioMembers).values({ portfolioId: portfolio.id, userId, role: "admin" });
     await tx.insert(cashLedger).values({
       portfolioId: portfolio.id,
       currency: "USD",
       signedAmount: input.cashUsd,
       type: "deposit",
-      occurredAt: new Date(),
+      occurredAt: startedAt,
       settlementState: "settled",
       reference: `init-usd-${portfolio.id}`,
-      note: "초기 투자 원화/달러 중 달러 현금",
+      note: "출발 예산",
       actorUserId: userId,
     });
     if (input.cashKrw && dec(input.cashKrw).gt(0)) {
@@ -179,46 +152,24 @@ export async function initializePortfolio(userId: string, raw: unknown) {
         currency: "KRW",
         signedAmount: input.cashKrw,
         type: "deposit",
-        occurredAt: new Date(),
+        occurredAt: startedAt,
         settlementState: "settled",
         reference: `init-krw-${portfolio.id}`,
         note: "초기 원화 현금",
         actorUserId: userId,
       });
     }
-    if (input.startMode === "EXISTING_HOLDINGS") {
+    if (needsSetup) {
       for (const position of input.positions ?? []) {
-        const state = emptyLotState();
-        let anchor: string | null = null;
-        let needsStrategy = false;
-        if (position.strategy.kind === "NEEDS_SETUP") {
-          needsStrategy = true;
-        } else {
-          anchor = position.strategy.anchor;
-          state.mainAdd15 = doneStep(position.strategy.mainAdd15Done);
-          state.mainAdd25 = doneStep(position.strategy.mainAdd25Done);
-          state.partial25 = doneStep(position.strategy.partial25Done);
-          state.partial35 = doneStep(position.strategy.partial35Done);
-          state.partial45 = doneStep(position.strategy.partial45Done);
-          state.partial60 = doneStep(position.strategy.partial60Done);
-          state.profitExit = position.strategy.profitExit;
-          state.pendingExit = position.strategy.profitExit === "EXIT_SIGNALLED";
-          state.halfStopped = position.strategy.halfStopCompleted;
-          state.halfStopCompleted = position.strategy.halfStopCompleted;
-          state.subTargetQty = position.strategy.halfStopSoldQty;
-          state.subStepsDone = position.strategy.subStepsDone;
-          state.subFirstPrice = position.strategy.subFirstPrice;
-          state.subCancelled = position.strategy.subCancelled;
-        }
         await tx.insert(lots).values({
           portfolioId: portfolio.id,
           symbol: position.symbol,
-          origin: position.strategy.kind === "KNOWN" ? position.strategy.origin : "initial",
-          anchor,
+          origin: "initial",
+          anchor: null,
           averageCost: position.averageCostUsd,
           qty: position.qty,
-          stateJson: state,
-          needsStrategySetup: needsStrategy,
+          stateJson: emptyLotState(),
+          needsStrategySetup: true,
           anchorPending: false,
         });
       }
@@ -230,8 +181,70 @@ export async function initializePortfolio(userId: string, raw: unknown) {
       result: "success",
       summary: { mode: input.mode, startMode: input.startMode },
     });
-    return { portfolioId: portfolio.id, joinedExisting: false };
+    return { portfolioId: portfolio.id };
   });
+}
+
+export async function updatePortfolio(userId: string, portfolioId: string, raw: unknown) {
+  const parsed = updateSchema.safeParse(raw);
+  if (!parsed.success) throw new AppError("CONFIG_ERROR", "수정 내용을 확인해 주세요.", 400);
+  await requireMember(userId, portfolioId);
+  const db = getDb();
+  await db
+    .update(portfolios)
+    .set({
+      name: parsed.data.name,
+      mode: parsed.data.mode,
+      ...(parsed.data.startedOn ? { startedOn: parsed.data.startedOn } : {}),
+    })
+    .where(eq(portfolios.id, portfolioId));
+  return { ok: true };
+}
+
+export async function deletePortfolio(userId: string, portfolioId: string) {
+  await requireMember(userId, portfolioId);
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select id from portfolios where id = ${portfolioId} for update`);
+    const sessions = await tx.select({ id: executionSessions.id }).from(executionSessions).where(eq(executionSessions.portfolioId, portfolioId));
+    const sessionIds = sessions.map((row) => row.id);
+    if (sessionIds.length > 0) {
+      const plans = await tx.select({ id: actionPlans.id }).from(actionPlans).where(inArray(actionPlans.executionSessionId, sessionIds));
+      const planIds = plans.map((row) => row.id);
+      if (planIds.length > 0) {
+        const orderRows = await tx.select({ id: plannedOrders.id }).from(plannedOrders).where(inArray(plannedOrders.planId, planIds));
+        const orderIds = orderRows.map((row) => row.id);
+        if (orderIds.length > 0) {
+          await tx.delete(plannedOrderAllocations).where(inArray(plannedOrderAllocations.orderId, orderIds));
+        }
+        await tx.delete(plannedOrders).where(inArray(plannedOrders.planId, planIds));
+        await tx.delete(actionPlans).where(inArray(actionPlans.id, planIds));
+      }
+      await tx.delete(executionSessions).where(eq(executionSessions.portfolioId, portfolioId));
+    }
+    await tx.delete(fills).where(eq(fills.portfolioId, portfolioId));
+    const lotRows = await tx.select({ id: lots.id }).from(lots).where(eq(lots.portfolioId, portfolioId));
+    const lotIds = lotRows.map((row) => row.id);
+    if (lotIds.length > 0) {
+      await tx.delete(lotEvents).where(inArray(lotEvents.lotId, lotIds));
+    }
+    await tx.delete(lots).where(eq(lots.portfolioId, portfolioId));
+    await tx.delete(cashLedger).where(eq(cashLedger.portfolioId, portfolioId));
+    await tx.delete(weeklySignals).where(eq(weeklySignals.portfolioId, portfolioId));
+    await tx.delete(valuationSnapshots).where(eq(valuationSnapshots.portfolioId, portfolioId));
+    await tx.delete(dailyReports).where(eq(dailyReports.portfolioId, portfolioId));
+    await tx.delete(reconciliations).where(eq(reconciliations.portfolioId, portfolioId));
+    await tx.delete(portfolioMembers).where(eq(portfolioMembers.portfolioId, portfolioId));
+    await tx.delete(portfolios).where(eq(portfolios.id, portfolioId));
+    await tx.insert(auditEvents).values({
+      actor: userId,
+      action: "portfolio.delete",
+      resourceId: portfolioId,
+      result: "success",
+      summary: null,
+    });
+  });
+  return { ok: true };
 }
 
 async function cashTotals(portfolioId: string) {
@@ -263,8 +276,8 @@ async function cashTotals(portfolioId: string) {
   return { settledUsd, unsettledUsd, krw, deposits, withdrawals, reserved, availableUsd: settledUsd.minus(reserved) };
 }
 
-export async function loadDashboard(userId: string, email: string) {
-  const portfolio = await portfolioFor(userId);
+export async function loadDashboard(userId: string, email: string, portfolioId?: string) {
+  const portfolio = portfolioId ? await requireMember(userId, portfolioId) : null;
   const now = new Date().toISOString();
   const base = {
     email,
@@ -337,6 +350,8 @@ export async function loadDashboard(userId: string, email: string) {
       id: portfolio.id,
       name: portfolio.name,
       mode: portfolio.mode,
+      startedOn: portfolio.startedOn,
+      startingCashUsd: portfolio.startingCashUsd,
       strategyStateReady: portfolio.strategyStateReady,
       initialDeploymentPending: portfolio.initialDeploymentPending,
       rowVersion: portfolio.rowVersion,
@@ -946,19 +961,18 @@ export async function exportCsv(userId: string, portfolioId: string): Promise<st
   return `# lots\n${lotCsv}\n# cash\n${cashCsv}\n# fills\n${fillCsv}\n`;
 }
 
-export async function listHistory(userId: string) {
-  const portfolio = await portfolioFor(userId);
-  if (!portfolio) return { cash: [], fills: [], orders: [] };
+export async function listHistory(userId: string, portfolioId: string) {
+  await requireMember(userId, portfolioId);
   const db = getDb();
   const [cash, fillRows, orderRows] = await Promise.all([
-    db.select().from(cashLedger).where(eq(cashLedger.portfolioId, portfolio.id)).orderBy(desc(cashLedger.occurredAt)),
-    db.select().from(fills).where(eq(fills.portfolioId, portfolio.id)).orderBy(desc(fills.executedAt)),
+    db.select().from(cashLedger).where(eq(cashLedger.portfolioId, portfolioId)).orderBy(desc(cashLedger.occurredAt)),
+    db.select().from(fills).where(eq(fills.portfolioId, portfolioId)).orderBy(desc(fills.executedAt)),
     db
       .select()
       .from(plannedOrders)
       .innerJoin(actionPlans, eq(actionPlans.id, plannedOrders.planId))
       .innerJoin(executionSessions, eq(executionSessions.id, actionPlans.executionSessionId))
-      .where(eq(executionSessions.portfolioId, portfolio.id)),
+      .where(eq(executionSessions.portfolioId, portfolioId)),
   ]);
   return {
     cash: cash.map((row) => ({ ...row, occurredAt: row.occurredAt.toISOString() })),

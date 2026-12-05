@@ -16,7 +16,7 @@ type Order = {
 
 export function ActionBoard({ portfolioId, orders }: { portfolioId: string | null; orders: Order[] }) {
   const [message, setMessage] = useState("");
-  if (!portfolioId) return <p className="text-sm text-muted">먼저 설정에서 계좌를 만드세요.</p>;
+  if (!portfolioId) return <p className="text-sm text-muted">포트폴리오를 먼저 만드세요.</p>;
 
   async function prepare() {
     const response = await fetch("/api/execution-sessions/prepare", {

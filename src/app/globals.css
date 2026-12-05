@@ -14,9 +14,12 @@
 }
 
 body {
-  background: var(--color-paper);
+  background:
+    radial-gradient(circle at top left, rgba(15, 118, 110, 0.08), transparent 28%),
+    linear-gradient(180deg, #eef3f8 0%, var(--color-paper) 42%, #f7fafc 100%);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  min-height: 100vh;
 }
 
 button, input, select, textarea {

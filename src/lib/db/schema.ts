@@ -61,6 +61,8 @@ export const portfolios = pgTable("portfolios", {
   name: text("name").notNull(),
   mode: text("mode").notNull(),
   baseCurrency: text("base_currency").notNull().default("USD"),
+  startedOn: date("started_on"),
+  startingCashUsd: money("starting_cash_usd"),
   initializedAt: ts("initialized_at"),
   rowVersion: integer("row_version").notNull().default(1),
   fractionalShares: boolean("fractional_shares").notNull().default(false),
