@@ -15,8 +15,8 @@ export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
     const body = schema.parse(await readJson(request));
-    const recoveryCodesOnce = await setupPassword({ ...body, request });
-    return json({ recoveryCodesOnce });
+    await setupPassword({ ...body, request });
+    return json({ message: "비밀번호가 설정되었습니다. 로그인해 주세요." });
   } catch (error) {
     return errorResponse(error);
   }

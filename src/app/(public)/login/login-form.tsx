@@ -4,7 +4,6 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
 type Step = "email" | "password";
-type Proof = "CURRENT_PASSWORD" | "RECOVERY_CODE" | "ADMIN_TOKEN";
 
 async function postJson(url: string, body: unknown) {
   const response = await fetch(url, {
@@ -12,7 +11,7 @@ async function postJson(url: string, body: unknown) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const payload = (await response.json().catch(() => null)) as { error?: { message?: string }; recoveryCodesOnce?: string[]; message?: string; state?: string } | null;
+  const payload = (await response.json().catch(() => null)) as { error?: { message?: string }; message?: string; state?: string } | null;
   return { ok: response.ok, payload };
 }
 
@@ -29,10 +28,6 @@ export function LoginForm() {
   const [adminToken, setAdminToken] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [proofType, setProofType] = useState<Proof>("CURRENT_PASSWORD");
-  const [proof, setProof] = useState("");
-  const [codes, setCodes] = useState<string[] | null>(null);
-  const [savedCodes, setSavedCodes] = useState(false);
   const requestSeq = useRef(0);
   const router = useRouter();
 
@@ -44,8 +39,6 @@ export function LoginForm() {
     setDenied(false);
     setSetupOpen(false);
     setResetOpen(false);
-    setCodes(null);
-    setSavedCodes(false);
     requestSeq.current += 1;
   }
 
@@ -84,8 +77,9 @@ export function LoginForm() {
       setMessage(result.payload?.error?.message ?? "비밀번호를 설정하지 못했습니다.");
       return;
     }
-    setCodes(result.payload?.recoveryCodesOnce ?? []);
     setSetupOpen(false);
+    setStep("password");
+    setMessage(result.payload?.message ?? "비밀번호가 설정되었습니다. 로그인해 주세요.");
   }
 
   async function onLogin() {
@@ -105,34 +99,21 @@ export function LoginForm() {
     setBusy(true);
     const result = await postJson("/api/auth/password/reset", {
       email,
-      proofType,
-      proof,
+      adminToken,
       newPassword: nextPassword,
       confirmPassword,
     });
     setBusy(false);
-    setProof("");
+    setAdminToken("");
     setNextPassword("");
     setConfirmPassword("");
     if (!result.ok) {
       setMessage(result.payload?.error?.message ?? "비밀번호를 바꾸지 못했습니다.");
       return;
     }
-    setCodes(result.payload?.recoveryCodesOnce ?? []);
     setResetOpen(false);
     setStep("password");
-    setMessage("비밀번호가 변경되었습니다. 다시 로그인해 주세요.");
-  }
-
-  function downloadCodes() {
-    if (!codes) return;
-    const blob = new Blob([`${codes.join("\n")}\n`], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "nobrain-invest-recovery-codes.txt";
-    link.click();
-    URL.revokeObjectURL(url);
+    setMessage(result.payload?.message ?? "비밀번호가 변경되었습니다. 다시 로그인해 주세요.");
   }
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -187,26 +168,10 @@ export function LoginForm() {
 
       {resetOpen ? (
         <Modal title="비밀번호 재설정" onClose={() => setResetOpen(false)}>
-          <label className="text-sm font-medium" htmlFor="proof-type">확인 방법</label>
-          <select id="proof-type" value={proofType} onChange={(event) => setProofType(event.target.value as Proof)} className="mt-2 w-full rounded-xl border border-line px-3 py-3">
-            <option value="CURRENT_PASSWORD">기존 비밀번호</option>
-            <option value="RECOVERY_CODE">복구코드</option>
-            <option value="ADMIN_TOKEN">관리자 비밀번호</option>
-          </select>
-          <SecretField label={proofType === "RECOVERY_CODE" ? "복구코드" : proofType === "ADMIN_TOKEN" ? "관리자 비밀번호" : "기존 비밀번호"} value={proof} onChange={setProof} autoComplete={proofType === "CURRENT_PASSWORD" ? "current-password" : "off"} />
+          <SecretField label="관리자 비밀번호" value={adminToken} onChange={setAdminToken} autoComplete="off" />
           <SecretField label="새 비밀번호" value={nextPassword} onChange={setNextPassword} autoComplete="new-password" />
           <SecretField label="새 비밀번호 확인" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" />
           <button type="button" disabled={busy} onClick={onReset} className="mt-4 w-full rounded-xl bg-teal px-4 py-3 font-medium text-white">비밀번호 변경</button>
-        </Modal>
-      ) : null}
-
-      {codes ? (
-        <Modal title="복구코드를 안전한 곳에 저장하세요">
-          <p className="text-sm leading-6 text-muted">이 코드는 지금만 표시됩니다. 앱에서 다시 원문을 볼 수 없습니다.</p>
-          <textarea readOnly value={codes.join("\n")} className="mt-3 h-40 w-full rounded-xl border border-line p-3" />
-          <button type="button" className="mt-3 w-full rounded-xl border border-line px-4 py-3" onClick={downloadCodes}>파일로 저장</button>
-          <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={savedCodes} onChange={(event) => setSavedCodes(event.target.checked)} />복구코드를 저장했습니다</label>
-          <button type="button" disabled={!savedCodes} className="mt-3 w-full rounded-xl bg-navy px-4 py-3 text-white disabled:opacity-40" onClick={() => { setCodes(null); setStep("password"); }}>로그인 화면으로</button>
         </Modal>
       ) : null}
     </div>

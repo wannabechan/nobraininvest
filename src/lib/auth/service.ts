@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { checkAdminToken } from "@/lib/auth/admin-token";
@@ -6,7 +5,7 @@ import { emailAllowed, isValidEmail, normalizeEmail } from "@/lib/auth/allowlist
 import { checkPasswordPolicy } from "@/lib/auth/password-policy";
 import { DUMMY_PASSWORD_HASH, hashPassword, verifyPassword } from "@/lib/auth/password";
 import { getDb } from "@/lib/db";
-import { auditEvents, authRateLimits, recoveryCodes, sessions, users } from "@/lib/db/schema";
+import { auditEvents, authRateLimits, sessions, users } from "@/lib/db/schema";
 import { AppError } from "@/lib/errors";
 import { clientIp, randomToken, sha256Hex } from "@/lib/security";
 
@@ -73,21 +72,6 @@ async function recordFailure(key: string, windowMs: number): Promise<void> {
   await bumpLimit(key, windowMs);
 }
 
-function recoverySet(): { plain: string[]; hashes: string[] } {
-  const plain: string[] = [];
-  const hashes: string[] = [];
-  for (let index = 0; index < 8; index += 1) {
-    const hex = randomBytes(16).toString("hex");
-    plain.push(hex.match(/.{4}/g)?.join("-") ?? hex);
-    hashes.push(sha256Hex(hex));
-  }
-  return { plain, hashes };
-}
-
-function canonicalRecoveryCode(input: string): string {
-  return input.toLowerCase().replace(/[^a-f0-9]/g, "");
-}
-
 async function audit(input: {
   tx?: Tx;
   actor: string | null;
@@ -148,7 +132,7 @@ export async function setupPassword(input: {
   newPassword: string;
   confirmPassword: string;
   request: Request;
-}): Promise<string[]> {
+}): Promise<void> {
   if (!isValidEmail(input.email.trim())) {
     throw new AppError("CONFIG_ERROR", "이메일 형식을 확인해 주세요.", 400);
   }
@@ -178,7 +162,7 @@ export async function setupPassword(input: {
 
   const db = getDb();
   try {
-    return await db.transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${email}, 0))`);
       const existing = await tx.select().from(users).where(eq(users.normalizedEmail, email)).for("update");
       if (existing[0]?.passwordHash) {
@@ -203,8 +187,6 @@ export async function setupPassword(input: {
         userId = inserted[0]?.id;
       }
       if (!userId) throw new AppError("CONFIG_ERROR", "계정을 저장하지 못했습니다.", 500);
-      const codes = recoverySet();
-      await tx.insert(recoveryCodes).values(codes.hashes.map((codeHash) => ({ userId, codeHash })));
       await audit({
         tx,
         actor: email,
@@ -213,7 +195,6 @@ export async function setupPassword(input: {
         result: "success",
         requestId: input.request.headers.get("x-request-id"),
       });
-      return codes.plain;
     });
   } catch (error) {
     if (!(error instanceof AppError && error.code === "PASSWORD_POLICY_FAILED")) {
@@ -279,12 +260,11 @@ export async function login(input: { email: string; password: string; request: R
 
 export async function resetPassword(input: {
   email: string;
-  proofType: "CURRENT_PASSWORD" | "RECOVERY_CODE" | "ADMIN_TOKEN";
-  proof: string;
+  adminToken: string;
   newPassword: string;
   confirmPassword: string;
   request: Request;
-}): Promise<string[]> {
+}): Promise<void> {
   if (!isValidEmail(input.email.trim())) {
     throw new AppError("CONFIG_ERROR", "이메일 형식을 확인해 주세요.", 400);
   }
@@ -298,6 +278,12 @@ export async function resetPassword(input: {
     await recordFailure(ipKey, 900_000);
     throw new AppError("FORBIDDEN_EMAIL", "접근 불가입니다.", 403);
   }
+  const token = checkAdminToken(input.adminToken);
+  if (token !== "match") {
+    await recordFailure(emailKey, 900_000);
+    await recordFailure(ipKey, 900_000);
+    await rejectAdminToken(token);
+  }
   try {
     assertPasswords(input.newPassword, input.confirmPassword, email);
   } catch (error) {
@@ -307,31 +293,12 @@ export async function resetPassword(input: {
   }
   const db = getDb();
   try {
-    return await db.transaction(async (tx) => {
+    await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${email}, 0))`);
       const existing = await tx.select().from(users).where(eq(users.normalizedEmail, email)).for("update");
       const user = existing[0];
       if (!user?.passwordHash) {
         throw new AppError("FIRST_SETUP_REQUIRED", "최초 로그인입니다. 비밀번호를 설정하세요.", 409);
-      }
-      let recoveryId: string | null = null;
-      if (input.proofType === "CURRENT_PASSWORD") {
-        const matches = await verifyPassword(user.passwordHash, input.proof);
-        if (!matches) throw new AppError("INVALID_CREDENTIALS", "기존 비밀번호를 확인해 주세요.", 401);
-      } else if (input.proofType === "ADMIN_TOKEN") {
-        const token = checkAdminToken(input.proof);
-        if (token !== "match") await rejectAdminToken(token);
-      } else if (input.proofType === "RECOVERY_CODE") {
-        const codeHash = sha256Hex(canonicalRecoveryCode(input.proof));
-        const codes = await tx
-          .select()
-          .from(recoveryCodes)
-          .where(and(eq(recoveryCodes.userId, user.id), eq(recoveryCodes.codeHash, codeHash), isNull(recoveryCodes.consumedAt), isNull(recoveryCodes.revokedAt)))
-          .for("update");
-        if (!codes[0]) throw new AppError("RECOVERY_CODE_INVALID", "복구코드를 확인해 주세요.", 401);
-        recoveryId = codes[0].id;
-      } else {
-        throw new AppError("CONFIG_ERROR", "확인할 수 없는 재설정 방법입니다.", 400);
       }
       const passwordHash = await hashPassword(input.newPassword);
       const nextVersion = user.credentialVersion + 1;
@@ -339,16 +306,7 @@ export async function resetPassword(input: {
         .update(users)
         .set({ passwordHash, passwordChangedAt: new Date(), credentialVersion: nextVersion })
         .where(and(eq(users.id, user.id), eq(users.credentialVersion, user.credentialVersion)));
-      if (recoveryId) {
-        await tx.update(recoveryCodes).set({ consumedAt: new Date() }).where(eq(recoveryCodes.id, recoveryId));
-      }
-      await tx
-        .update(recoveryCodes)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(recoveryCodes.userId, user.id), isNull(recoveryCodes.revokedAt)));
       await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, user.id), isNull(sessions.revokedAt)));
-      const codes = recoverySet();
-      await tx.insert(recoveryCodes).values(codes.hashes.map((codeHash) => ({ userId: user.id, codeHash })));
       await audit({
         tx,
         actor: email,
@@ -357,39 +315,13 @@ export async function resetPassword(input: {
         result: "success",
         requestId: input.request.headers.get("x-request-id"),
       });
-      return codes.plain;
     });
   } catch (error) {
     await recordFailure(emailKey, 900_000);
     await recordFailure(ipKey, 900_000);
-    if (error instanceof AppError && (error.code === "INVALID_CREDENTIALS" || error.code === "RECOVERY_CODE_INVALID" || error.code === "ADMIN_TOKEN_INVALID")) {
+    if (error instanceof AppError && error.code === "ADMIN_TOKEN_INVALID") {
       await audit({ actor: email, action: "auth.reset", result: "failure", requestId: input.request.headers.get("x-request-id") });
     }
-    throw error;
-  }
-}
-
-export async function rotateRecoveryCodes(input: { userId: string; email: string; currentPassword: string; request: Request }): Promise<string[]> {
-  const emailKey = `rotate:${sha256Hex(input.email)}`;
-  await assertBelow(emailKey, 5, 900_000);
-  const db = getDb();
-  try {
-    return await db.transaction(async (tx) => {
-      const existing = await tx.select().from(users).where(eq(users.id, input.userId)).for("update");
-      const user = existing[0];
-      if (!user?.passwordHash || !emailAllowed(user.normalizedEmail)) {
-        throw new AppError("AUTH_REQUIRED", "로그인이 필요합니다.", 401);
-      }
-      const matches = await verifyPassword(user.passwordHash, input.currentPassword);
-      if (!matches) throw new AppError("INVALID_CREDENTIALS", "기존 비밀번호를 확인해 주세요.", 401);
-      await tx.update(recoveryCodes).set({ revokedAt: new Date() }).where(and(eq(recoveryCodes.userId, user.id), isNull(recoveryCodes.revokedAt)));
-      const codes = recoverySet();
-      await tx.insert(recoveryCodes).values(codes.hashes.map((codeHash) => ({ userId: user.id, codeHash })));
-      await audit({ tx, actor: user.normalizedEmail, action: "auth.recovery_rotate", resourceId: user.id, result: "success" });
-      return codes.plain;
-    });
-  } catch (error) {
-    await recordFailure(emailKey, 900_000);
     throw error;
   }
 }
