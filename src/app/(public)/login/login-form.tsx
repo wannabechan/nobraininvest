@@ -141,7 +141,6 @@ export function LoginForm() {
     <div className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-10">
       <p className="text-sm font-medium text-teal">nobrain invest</p>
       <h1 className="mt-2 text-3xl font-semibold text-navy">로그인</h1>
-      <p className="mt-2 text-sm leading-6 text-muted">허용된 이메일만 계좌와 행동 지시를 볼 수 있습니다. 메일은 보내지 않습니다.</p>
       <label className="mt-8 text-sm font-medium" htmlFor="email">이메일</label>
       <input
         id="email"
