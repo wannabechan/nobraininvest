@@ -33,15 +33,15 @@ function windowStart(windowMs: number): Date {
 async function bumpLimit(key: string, windowMs: number): Promise<number> {
   const db = getDb();
   const start = windowStart(windowMs);
-  const rows = await db.execute<{ count: number }>(sql`
-    insert into auth_rate_limits (bucket_key, window_start, count)
-    values (${key}, ${start}, 1)
-    on conflict (bucket_key, window_start)
-    do update set count = auth_rate_limits.count + 1
-    returning count
-  `);
-  const raw = rows[0]?.count ?? 1;
-  return Number(raw);
+  const rows = await db
+    .insert(authRateLimits)
+    .values({ bucketKey: key, windowStart: start, count: 1 })
+    .onConflictDoUpdate({
+      target: [authRateLimits.bucketKey, authRateLimits.windowStart],
+      set: { count: sql`${authRateLimits.count} + 1` },
+    })
+    .returning({ count: authRateLimits.count });
+  return Number(rows[0]?.count ?? 1);
 }
 
 async function enforceLimit(key: string, limit: number, windowMs: number): Promise<void> {
